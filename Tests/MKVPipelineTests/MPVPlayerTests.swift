@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import MKVPipeline
+import MKVPipelineCore
 
 @MainActor @Suite struct MPVPlayerTests {
     @Test func fileSelectedWhileRewindingPlaysForwardFromItsStart() async throws {
@@ -87,7 +88,58 @@ extension MPVPlayerTests {
         #expect(player.isPaused)
     }
 
+    /// What decides whether a newly selected file plays: the selection carries on as the preview was.
+    @Test func aFileCountsAsPlayingFromTheMomentItIsAskedToUntilItIsPausedOrEnds() async throws {
+        let file = try #require(Bundle.module.url(forResource: "ten-seconds", withExtension: "mkv", subdirectory: "Fixtures"))
+        let short = try #require(Bundle.module.url(forResource: "tiny", withExtension: "mkv", subdirectory: "Fixtures"))
+        let player = try MPVPlayer()
+        defer { player.shutdown() }
+        player.isMuted = true
+        #expect(!player.isPlaying, "nothing is loaded")
+
+        // Selected with nothing playing: it waits.
+        player.present(file, autoplay: player.isPlaying)
+        try await waitUntil { player.isLoaded }
+        #expect(!player.isPlaying && player.isPaused)
+
+        player.togglePlayPause()
+        try await waitUntil { player.position > 0.3 }
+        #expect(player.isPlaying)
+
+        // Selected while that plays: the next file plays, and counts as playing while it is still
+        // loading, so arrowing on to a third keeps things going.
+        player.present(short, autoplay: player.isPlaying)
+        #expect(player.isPlaying && !player.isLoaded)
+        player.present(file, autoplay: player.isPlaying)
+        try await waitUntil { player.isLoaded && player.currentURL == file && player.position > 0.3 }
+        #expect(player.isPlaying)
+
+        // Paused, or run to its end, it no longer does.
+        player.togglePlayPause()
+        #expect(!player.isPlaying)
+        player.present(short, autoplay: true)
+        try await waitUntil { player.reachedEnd }
+        #expect(!player.isPlaying)
+    }
+
     /// Quitting shuts the player down before AppKit closes the preview window, which then stops playback.
+    /// The preview's audio menu takes a renamed track's name from the media info by this number.
+    @Test func audioTracksCarryTheTrackNumbersMediaInfoReports() async throws {
+        let file = try #require(Bundle.module.url(forResource: "tiny", withExtension: "mkv", subdirectory: "Fixtures"))
+        let player = try MPVPlayer()
+        defer { player.shutdown() }
+        player.isMuted = true
+
+        player.load(file, paused: true)
+        try await waitUntil { player.isLoaded && player.audioTracks.count == 2 }
+        guard case .loaded(let details) = MediaInfoReader.read(file) else {
+            Issue.record("the fixture did not load")
+            return
+        }
+        #expect(player.audioTracks.map(\.sourceID) == details.audioTracks.map(\.trackNumber))
+        #expect(player.audioTracks.map(\.sourceID) == [2, 3])
+    }
+
     @Test func closingThePreviewAfterShutdownDoesNotTouchTheDestroyedPlayer() async throws {
         let file = try #require(Bundle.module.url(forResource: "ten-seconds", withExtension: "mkv", subdirectory: "Fixtures"))
         let player = try MPVPlayer()
@@ -129,8 +181,13 @@ extension MPVPlayerTests {
         #expect(shortcut("o") == .open)
         #expect(shortcut("e") == .editHeaders)
         #expect(shortcut("a") == .archive)
+        #expect(shortcut("n") == .editNFO)
+        #expect(shortcut("t") == .selectTrailer)
+        #expect(shortcut("l") == .toggleLog)
         #expect(shortcut("?") == .help)
-        #expect(shortcut("x") == nil)
+        #expect(shortcut("x") == .toggleExpansion)
+        #expect(AppShortcut.matching(characters: "X", specialKey: nil, shift: true) == .toggleExpansionOfAll)
+        #expect(shortcut("z") == nil)
         #expect(AppShortcut.matching(characters: "\u{F702}", specialKey: .leftArrow) == .skipBack)
         #expect(AppShortcut.matching(characters: "\u{F703}", specialKey: .rightArrow) == .skipForward)
     }

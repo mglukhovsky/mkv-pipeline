@@ -15,7 +15,7 @@ struct PreviewView: View {
             video
                 .frame(minWidth: 480, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
             if let player = controller.player {
-                PlayerControls(player: player, file: model.selectedFile)
+                PlayerControls(player: player, file: model.files.first { $0.url == player.currentURL })
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(controller.playerError ?? "Playback is unavailable.")
@@ -50,7 +50,9 @@ struct PreviewView: View {
     private var overlayMessage: String? {
         guard let player = controller.player else { return "Playback is unavailable" }
         if let error = player.errorMessage { return error }
-        if player.currentURL == nil { return "Select a file to preview" }
+        if player.currentURL == nil {
+            return model.selection.count > 1 ? "Select a single file to preview" : "Select a file to preview"
+        }
         if player.videoLayer == nil { return "Video output is unavailable; playing audio only" }
         return nil
     }
@@ -101,13 +103,32 @@ private struct PlayerControls: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if let url = player.currentURL {
+                Button {
+                    // Opens the file's folder in Finder with the file selected.
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.borderless)
+                .help("Show in Finder")
+            }
         }
     }
 
-    /// Metadata comes from the grid's file while it is the one playing.
+    /// Metadata comes from the grid's entry for the file that is playing.
     private var segmentTitle: String? {
-        guard let file, file.url == player.currentURL, !file.segmentTitle.isEmpty else { return nil }
+        guard let file, !file.segmentTitle.isEmpty else { return nil }
         return file.segmentTitle
+    }
+
+    /// The player read the track names when it opened the file; one renamed since is taken from the grid's entry.
+    private func label(of track: PlayerTrack) -> String {
+        guard let number = track.sourceID,
+              let current = file?.details?.audioTracks.first(where: { $0.trackNumber == number }) else { return track.label }
+        var track = track
+        track.title = current.title
+        return track.label
     }
 
     private var timeline: some View {
@@ -176,7 +197,7 @@ private struct PlayerControls: View {
                 help: "Audio track"
             ) {
                 ForEach(player.audioTracks) { track in
-                    Toggle(track.label, isOn: Binding(
+                    Toggle(label(of: track), isOn: Binding(
                         get: { player.audioTrackID == track.id },
                         set: { if $0 { player.selectAudioTrack(track.id) } }
                     ))

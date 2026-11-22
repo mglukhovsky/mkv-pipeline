@@ -16,9 +16,10 @@ swift build -c "$configuration" --product MKVPipeline
 binary="$(swift build -c "$configuration" --show-bin-path)/MKVPipeline"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/MKVPipeline"
 cp Resources/Info.plist "$app/Contents/Info.plist"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$app" 2>/dev/null
 
 echo "Built $app"

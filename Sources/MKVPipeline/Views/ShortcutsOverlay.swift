@@ -28,7 +28,7 @@ struct ShortcutsOverlay: View {
                 column(Array(shortcuts[..<half]))
                 column(Array(shortcuts[half...]))
             }
-            Text("Playback keys need the preview open; O, E and A act on the selected file. Esc closes this list and leaves full screen.")
+            Text("Playback keys need the preview open; O, E, N and T act on the selected file, A and X on the movie it is in. Esc closes this list and leaves full screen.")
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420, alignment: .leading)
                 .font(.caption)

@@ -37,6 +37,32 @@ import Testing
         #expect(Set(withoutArchive.map(\.relativePath)) == ["top.mkv", "UPPER.MKV", "Shows/Season 1/ep1.mkv"])
     }
 
+    @Test func notesTheNFOFilesThatMarkMoviesEpisodesAndShows() throws {
+        let tree = try TemporaryDirectory()
+        try tree.file("Heat (1995)/Heat (1995).mkv")
+        try tree.file("Heat (1995)/Heat (1995).nfo")
+        try tree.file("Heat (1995)/trailer.mkv")
+        try tree.file("Show/tvshow.nfo")
+        try tree.file("Show/Season 01/Show S01E01.mkv")
+
+        let library = try MKVScanner.scanLibrary(root: tree.url, recursive: true)
+        let withNFO = library.files.filter(\.hasNFO).map(\.relativePath)
+        #expect(withNFO == ["Heat (1995)/Heat (1995).mkv"])
+        #expect(library.files.count == 3)
+        #expect(library.tvShowFolders == ["Show"])
+    }
+
+    @Test func findsTheNFOBesideAVideoUnderItsRealName() throws {
+        let tree = try TemporaryDirectory()
+        let video = try tree.file("Film.2019.mkv")
+        try tree.file("Other.nfo")
+        #expect(NFOFile.url(for: video) == nil)
+
+        try tree.file("Film.2019.NFO")
+        #expect(NFOFile.url(for: video)?.lastPathComponent == "Film.2019.NFO")
+        #expect(NFOFile.url(for: tree.url.appendingPathComponent("gone/Film.mkv")) == nil)
+    }
+
     @Test func missingFolderIsAnErrorRatherThanAnEmptyResult() throws {
         let tree = try makeTree()
         #expect(throws: (any Error).self) {

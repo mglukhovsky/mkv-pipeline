@@ -1,18 +1,20 @@
 import AppKit
+import MKVPipelineCore
 import SwiftUI
 
 @main
 struct MKVPipelineApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @LocalState private var model = AppModel()
+    // Only the app itself is pointed at the real cache, in the user's Application Support folder.
+    @LocalState private var model = AppModel(mediaCacheFile: MediaCache.defaultFile)
 
     var body: some Scene {
         Window("MKV Pipeline", id: "main") {
             ContentView(model: model)
-                .frame(minWidth: 1200, minHeight: 540)
+                .frame(minWidth: 1000, minHeight: 540)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     // Picks up changes made elsewhere, e.g. a title edited in MKVToolNix.
-                    model.rescan()
+                    model.refreshAfterActivation()
                 }
         }
         .defaultSize(width: 1280, height: 760)
@@ -20,10 +22,10 @@ struct MKVPipelineApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Choose MKV folder…") { model.chooseMKVFolder() }
                     .keyboardShortcut("o")
-                Button("Choose archive folder…") { model.chooseArchiveFolder() }
+                Button("Add archive library…") { model.chooseArchiveLibraryFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                 Divider()
-                Button("Refresh metadata") { model.refreshMetadata() }
+                Button("Refresh") { model.refreshMetadata() }
                     .keyboardShortcut("r")
                     .disabled(model.mkvFolder == nil)
             }
@@ -31,24 +33,34 @@ struct MKVPipelineApp: App {
                 Button("Filter files") { model.focusSearch() }
                     .keyboardShortcut("f")
             }
+            CommandGroup(before: .toolbar) {
+                Button(model.isLogVisible ? "Hide log" : "Show log") { model.toggleLog() }
+                Divider()
+            }
             CommandGroup(replacing: .help) {
                 Button("Keyboard shortcuts") { model.isShowingShortcuts.toggle() }
             }
             CommandMenu("MKV") {
-                Button("Open") { model.selectedFile.map(model.openInDefaultApp) }
-                    .disabled(model.selectedFile == nil)
+                Button("Open") { model.open(model.selectedFiles) }
+                    .disabled(model.selection.isEmpty)
                 Button("Preview") { model.openPreview() }
                     .keyboardShortcut("y")
-                Button("Edit MKV headers") { model.selectedFile.map(model.editHeaders) }
+                Button("Select trailer…") {
+                    if let file = model.selectedFile { model.requestTrailerSelection(file) }
+                }
+                .disabled(model.selectedFile.flatMap(model.movie(withCandidate:)) == nil)
+                Button("Edit MKV headers") { model.editHeaders(model.modifiableSelection) }
                     .keyboardShortcut("e")
-                    .disabled(!model.canModifySelectedFile)
-                Button("Archive…") { model.selectedFile.map(model.requestArchive) }
+                    .disabled(model.modifiableSelection.isEmpty)
+                Button("Edit NFO") { model.editNFO(model.selectedFiles) }
+                    .disabled(!model.selectedFiles.contains(where: \.hasNFO))
+                Button("Archive…") { model.requestArchive(model.selectedMovies) }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
-                    .disabled(!model.canModifySelectedFile)
+                    .disabled(!model.canRequestArchive(model.selectedMovies))
                 Divider()
-                Button("Show in Finder") { model.selectedFile.map(model.revealInFinder) }
+                Button("Show in Finder") { model.revealInFinder(model.selectedFiles) }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(model.selectedFile == nil)
+                    .disabled(model.selection.isEmpty)
             }
         }
     }

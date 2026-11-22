@@ -1,52 +1,78 @@
 import SwiftUI
 
-/// Settings across the top of the window: the two folders, the filter, and refresh.
+/// Settings across the top of the window: the MKV folder, refresh, the archive libraries and the filter.
 struct TopBar: View {
     @Bindable var model: AppModel
-    @Binding var isSidebarVisible: Bool
+    @Binding var isInspectorVisible: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             FolderField(
-                title: "MKV folder", prompt: "Folder to list MKV files from",
+                prompt: "Folder to list MKV files from",
                 path: { model.mkvFolder?.path ?? "" },
                 commit: { model.setMKVFolder(path: $0) },
                 change: { model.chooseMKVFolder() }
-            )
-            Toggle("Include subfolders", isOn: $model.isRecursive)
-                .toggleStyle(.checkbox)
-                .fixedSize()
-                .help("Find MKV files in all subfolders of the MKV folder")
-
-            Divider().frame(height: 18)
-
-            FolderField(
-                title: "Archive folder", prompt: "Parent of Movies, Documentaries, TV Shows",
-                path: { model.archiveFolder?.path ?? "" },
-                commit: { model.setArchiveFolder(path: $0) },
-                change: { model.chooseArchiveFolder() }
-            )
-
-            // Fixed, so the two folder boxes are the only flexible items and split the spare width evenly.
-            FilterField(model: model)
-                .frame(width: 210)
+            ) {
+                DropdownButton(title: "MKV folder", help: "MKV folder options") {
+                    FolderOptionsMenu.make(for: model)
+                }
+            }
 
             Button { model.refreshMetadata() } label: {
-                Label("Refresh metadata", systemImage: "arrow.clockwise")
+                Label("Refresh", systemImage: "arrow.clockwise")
                     .labelStyle(.titleAndIcon)
             }
             .fixedSize()
             .disabled(model.mkvFolder == nil)
             .help("Look for new or removed files and read every file's media info again")
 
-            Button { isSidebarVisible.toggle() } label: {
+            Divider().frame(height: 18)
+
+            DropdownButton(title: "Archive libraries", help: "The libraries that Archive moves movies to") {
+                ArchiveLibrariesMenu.make(for: model)
+            }
+
+            // Fixed, so the MKV folder box is the one flexible item and takes the spare width.
+            FilterField(model: model)
+                .frame(width: 210)
+
+            Button { isInspectorVisible.toggle() } label: {
                 Image(systemName: "sidebar.trailing")
             }
-            .help(isSidebarVisible ? "Hide the details sidebar" : "Show the details sidebar")
+            .help(isInspectorVisible ? "Hide the inspector" : "Show the inspector")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+}
+
+/// A label that is a button: a dropdown arrow, then the title. It opens a menu whose left edge
+/// lines up with the button's.
+private struct DropdownButton: View {
+    let title: String
+    let help: String
+    let menu: () -> NSMenu
+
+    @LocalState private var anchor = MenuAnchor.Holder()
+
+    var body: some View {
+        Button {
+            if let view = anchor.view { menu().popUp(below: view) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                Text(title)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .background(MenuAnchor(holder: anchor))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(help)
     }
 }
 
@@ -74,23 +100,21 @@ private struct FieldBox<Content: View>: View {
 }
 
 /// A labelled folder setting: the path can be typed or pasted, or picked with Change….
-private struct FolderField: View {
-    let title: String
+private struct FolderField<Label: View>: View {
     let prompt: String
     /// The setting's current path; empty when none is set.
     let path: () -> String
     /// Applies a typed path. Returns false if it was rejected.
     let commit: (String) -> Bool
     let change: () -> Void
+    @ViewBuilder let label: Label
 
     @LocalState private var text = ""
     @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title)
-                .foregroundStyle(.secondary)
-                .fixedSize()
+            label
             FieldBox(isFocused: isFocused) {
                 TextField(prompt, text: $text)
                     .textFieldStyle(.plain)

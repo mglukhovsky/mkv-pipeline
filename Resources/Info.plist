@@ -8,6 +8,8 @@
 	<string>MKV Pipeline</string>
 	<key>CFBundleExecutable</key>
 	<string>MKVPipeline</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.mglukhovsky.MKVPipeline</string>
 	<key>CFBundleInfoDictionaryVersion</key>

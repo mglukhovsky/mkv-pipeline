@@ -53,6 +53,8 @@ public enum MediaInfoParser {
         details.audioTracks = tracksOfType("Audio").enumerated().map { index, audio in
             AudioTrack(
                 id: index,
+                // Not a plain number when MediaInfo splits one track into several streams; those are left alone.
+                trackNumber: string(audio, "ID").flatMap { Int($0) },
                 title: string(audio, "Title"),
                 codec: string(audio, "Format_Commercial_IfAny") ?? string(audio, "Format"),
                 language: string(audio, "Language"),

@@ -31,6 +31,8 @@ struct PlayerTrack: Identifiable, Hashable {
 
     let id: Int
     let kind: Kind
+    /// The Matroska track number.
+    var sourceID: Int?
     var title: String?
     var language: String?
     var codec: String?
@@ -88,6 +90,8 @@ final class MPVPlayer {
 
     /// Normal play is shown as "playing"; shuttling or paused shows a play button.
     var isPlayingNormally: Bool { isLoaded && !isPaused && rate.isNormal }
+    /// True while a file is playing or, still loading, is about to: not paused, and not stopped at its end.
+    var isPlaying: Bool { currentURL != nil && !isPaused && !reachedEnd }
 
     init() throws {
         core = try MPVCore(options: [
@@ -344,6 +348,7 @@ final class MPVPlayer {
                   let kind = (entry["type"] as? String).flatMap(PlayerTrack.Kind.init(rawValue:)) else { return nil }
             return PlayerTrack(
                 id: id, kind: kind,
+                sourceID: entry["src-id"] as? Int,
                 title: entry["title"] as? String,
                 language: entry["lang"] as? String,
                 codec: entry["codec"] as? String,

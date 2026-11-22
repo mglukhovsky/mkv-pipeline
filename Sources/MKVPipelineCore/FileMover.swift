@@ -1,17 +1,11 @@
 import Foundation
 
-public enum ArchiveCategory: String, CaseIterable, Identifiable, Sendable {
-    case movies = "Movies"
-    case documentaries = "Documentaries"
-    case tvShows = "TV Shows"
-
-    public var id: String { rawValue }
-    /// Name of the child folder inside the archive folder.
-    public var folderName: String { rawValue }
-}
-
 public enum FileMoveError: LocalizedError, Equatable {
     case destinationExists(URL)
+    case destinationMissing(URL)
+    case notAFolder(URL)
+    case destinationInsideSource(URL)
+    case unsupportedItem(URL)
     case cancelled
     case verificationFailed(URL)
     case sourceNotRemoved(source: URL, destination: URL, reason: String)
@@ -21,6 +15,14 @@ public enum FileMoveError: LocalizedError, Equatable {
         switch self {
         case .destinationExists(let url):
             "“\(url.lastPathComponent)” already exists in “\(url.deletingLastPathComponent().lastPathComponent)”."
+        case .destinationMissing(let url):
+            "The folder \(url.path) was not found. If it is on another drive, check that the drive is connected."
+        case .notAFolder(let url):
+            "“\(url.lastPathComponent)” is not a folder, or is no longer there."
+        case .destinationInsideSource(let url):
+            "“\(url.lastPathComponent)” cannot be moved into a folder that is inside it."
+        case .unsupportedItem(let url):
+            "“\(url.lastPathComponent)” is neither a file, a folder nor a link, and cannot be copied to another drive."
         case .cancelled:
             "The move was cancelled."
         case .verificationFailed(let url):
@@ -33,8 +35,8 @@ public enum FileMoveError: LocalizedError, Equatable {
     }
 }
 
-/// Moves a file into a directory without ever overwriting or leaving a
-/// half-written file under the final name.
+/// Moves a folder and everything in it into another folder, without ever overwriting and without
+/// leaving a half-copied folder under the final name.
 public enum FileMover {
     public enum Strategy: Sendable {
         /// Rename in place when possible, copy across volumes otherwise.
@@ -45,16 +47,36 @@ public enum FileMover {
 
     public typealias Progress = (_ bytesCopied: Int64, _ totalBytes: Int64) -> Void
 
+    /// The item in `directory` whose name is `name` in any mix of upper and lower case, if there is one.
+    public static func existingItem(named name: String, in directory: URL) -> URL? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.first { $0.lowercased() == name.lowercased() }.map { directory.appendingPathComponent($0) }
+    }
+
+    /// Moves `source`, a folder, into `directory`, keeping its name.
+    ///
+    /// `directory` must exist: it is never created, so a library on a drive that is not connected
+    /// is an error rather than a new folder on the wrong disk. Nothing in it is ever replaced; a
+    /// name already taken there, whatever its case, stops the move before anything is touched.
     @discardableResult
-    public static func move(
+    public static func moveFolder(
         _ source: URL,
         intoDirectory directory: URL,
         strategy: Strategy = .automatic,
         progress: Progress = { _, _ in },
         isCancelled: () -> Bool = { false }
     ) throws -> URL {
-        let destination = directory.appendingPathComponent(source.lastPathComponent, isDirectory: false)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard isFolder(source) else { throw FileMoveError.notAFolder(source) }
+        guard isFolder(directory.resolvingSymlinksInPath()) else { throw FileMoveError.destinationMissing(directory) }
+        let sourcePath = source.resolvingSymlinksInPath().pathComponents
+        let directoryPath = directory.resolvingSymlinksInPath().pathComponents
+        guard Array(directoryPath.prefix(sourcePath.count)) != sourcePath else {
+            throw FileMoveError.destinationInsideSource(source)
+        }
+        if let existing = existingItem(named: source.lastPathComponent, in: directory) {
+            throw FileMoveError.destinationExists(existing)
+        }
+        let destination = directory.appendingPathComponent(source.lastPathComponent, isDirectory: true)
 
         if strategy == .automatic {
             do {
@@ -63,25 +85,105 @@ public enum FileMover {
             } catch FileMoveError.system(_, _, EXDEV) {
                 // Different volume: fall through to copy.
             }
-        } else if FileManager.default.fileExists(atPath: destination.path) {
-            throw FileMoveError.destinationExists(destination)
         }
 
-        let partial = directory.appendingPathComponent(".\(source.lastPathComponent).mkvpipeline-partial", isDirectory: false)
+        // Copied under a hidden name and only given the real one once it is complete.
+        let partial = directory.appendingPathComponent(".\(source.lastPathComponent).mkvpipeline-partial", isDirectory: true)
         do {
-            try copyContents(of: source, to: partial, progress: progress, isCancelled: isCancelled)
+            try copyTree(from: source, to: partial, progress: progress, isCancelled: isCancelled)
             try renameExclusively(from: partial, to: destination)
         } catch {
-            unlink(partial.path)
+            try? FileManager.default.removeItem(at: partial)
             throw error
         }
 
-        guard unlink(source.path) == 0 else {
-            throw FileMoveError.sourceNotRemoved(
-                source: source, destination: destination, reason: String(cString: strerror(errno))
-            )
+        do {
+            try FileManager.default.removeItem(at: source)
+        } catch {
+            throw FileMoveError.sourceNotRemoved(source: source, destination: destination, reason: error.localizedDescription)
         }
         return destination
+    }
+
+    /// A folder itself, not a link to one.
+    private static func isFolder(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// Copies a folder, hidden files included, checking every file's size against its original.
+    private static func copyTree(from source: URL, to partial: URL, progress: Progress, isCancelled: () -> Bool) throws {
+        enum Kind { case folder, file, link }
+        var items: [(path: [String], kind: Kind, size: Int64)] = []
+        func url(_ path: [String], in root: URL) -> URL {
+            path.reduce(root) { $0.appendingPathComponent($1) }
+        }
+        // Paths relative to the folder, hidden files included and links not followed. Sorted, so a
+        // folder comes before what is in it.
+        let subpaths: [String]
+        do {
+            subpaths = try FileManager.default.subpathsOfDirectory(atPath: source.path).sorted()
+        } catch {
+            throw FileMoveError.notAFolder(source)
+        }
+        for subpath in subpaths {
+            let path = subpath.split(separator: "/").map(String.init)
+            let item = url(path, in: source)
+            var info = stat()
+            guard lstat(item.path, &info) == 0 else {
+                throw FileMoveError.system(operation: "read", path: item.path, code: errno)
+            }
+            let kind: Kind
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR: kind = .folder
+            case S_IFREG: kind = .file
+            case S_IFLNK: kind = .link
+            default: throw FileMoveError.unsupportedItem(item)
+            }
+            items.append((path, kind, kind == .file ? Int64(info.st_size) : 0))
+        }
+        let total = items.reduce(0) { $0 + $1.size }
+
+        // A leftover partial can only be ours, from an interrupted earlier attempt.
+        try? FileManager.default.removeItem(at: partial)
+        guard mkdir(partial.path, 0o755) == 0 else {
+            throw FileMoveError.system(operation: "write", path: partial.path, code: errno)
+        }
+        var done: Int64 = 0
+        progress(0, total)
+        for item in items {
+            if isCancelled() { throw FileMoveError.cancelled }
+            let original = url(item.path, in: source)
+            let copy = url(item.path, in: partial)
+            switch item.kind {
+            case .folder:
+                guard mkdir(copy.path, 0o755) == 0 else {
+                    throw FileMoveError.system(operation: "write", path: copy.path, code: errno)
+                }
+            case .link:
+                let target = try FileManager.default.destinationOfSymbolicLink(atPath: original.path)
+                try FileManager.default.createSymbolicLink(atPath: copy.path, withDestinationPath: target)
+            case .file:
+                try copyContents(
+                    of: original, to: copy,
+                    progress: { copied, _ in progress(done + copied, total) },
+                    isCancelled: isCancelled
+                )
+                done += item.size
+            }
+        }
+        progress(total, total)
+
+        // Folders last and innermost first: filling a folder changes its dates.
+        for item in ([(path: [String](), kind: Kind.folder, size: Int64(0))] + items).reversed() where item.kind == .folder {
+            copyDates(from: url(item.path, in: source), to: url(item.path, in: partial))
+        }
+    }
+
+    private static func copyDates(from source: URL, to copy: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: source.path) else { return }
+        let dates = attributes.filter { $0.key == .creationDate || $0.key == .modificationDate }
+        try? FileManager.default.setAttributes(dates, ofItemAtPath: copy.path)
     }
 
     private static func renameExclusively(from source: URL, to destination: URL) throws {
@@ -170,9 +272,6 @@ public enum FileMover {
         // Best effort: extended attributes (Finder tags…), permissions and dates.
         // A destination volume that cannot hold them must not fail the move.
         copyfile(source.path, partial.path, nil, copyfile_flags_t(COPYFILE_METADATA))
-        if let attributes = try? FileManager.default.attributesOfItem(atPath: source.path) {
-            let dates = attributes.filter { $0.key == .creationDate || $0.key == .modificationDate }
-            try? FileManager.default.setAttributes(dates, ofItemAtPath: partial.path)
-        }
+        copyDates(from: source, to: partial)
     }
 }

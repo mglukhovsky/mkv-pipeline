@@ -11,12 +11,12 @@ enum MKVToolNix {
         return FileManager.default.fileExists(atPath: fallback.path) ? fallback : nil
     }
 
-    /// Opens the file in MKVToolNix GUI's header editor.
+    /// Opens the files in MKVToolNix GUI's header editor.
     @MainActor static func editHeaders(
-        of file: URL, using application: URL, onFailure: @escaping @MainActor (String) -> Void
+        of files: [URL], using application: URL, onFailure: @escaping @MainActor (String) -> Void
     ) {
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = ["--edit-headers", file.path]
+        configuration.arguments = ["--edit-headers"] + files.map(\.path)
         // Arguments only reach a newly launched process. When MKVToolNix is
         // already running, the new instance hands them to it and exits.
         configuration.createsNewApplicationInstance = true

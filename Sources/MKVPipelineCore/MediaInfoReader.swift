@@ -33,7 +33,10 @@ public enum MediaInfoReader {
         // app does not show, such as the frame rate of files whose header carries no frame duration.
         setOption(handle, "ParseSpeed", "0")
 
-        let chunkSize = 256 << 10
+        // Never the whole file at once: handed everything in its first buffer, the library declares
+        // itself finished without following its own request to seek, and so misses track headers that
+        // mkvpropedit moved to the end of a file because a longer name no longer fitted in place.
+        let chunkSize = Int(min(256 << 10, max(fileSize / 2, 1)))
         let chunk = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
         defer { chunk.deallocate() }
 

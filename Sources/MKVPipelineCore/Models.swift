@@ -1,6 +1,6 @@
 import Foundation
 
-public struct VideoTrack: Hashable, Sendable {
+public struct VideoTrack: Hashable, Codable, Sendable {
     public var codec: String?
     public var profile: String?
     /// Bits per second.
@@ -23,9 +23,11 @@ public struct VideoTrack: Hashable, Sendable {
     }
 }
 
-public struct AudioTrack: Hashable, Sendable, Identifiable {
+public struct AudioTrack: Hashable, Codable, Sendable, Identifiable {
     /// Zero-based position among the file's audio tracks.
     public var id: Int
+    /// The Matroska track number, which is how `mkvpropedit` and the player refer to the track.
+    public var trackNumber: Int?
     public var title: String?
     public var codec: String?
     /// Language code as reported by MediaInfo, e.g. "en" or "pt-BR".
@@ -34,10 +36,11 @@ public struct AudioTrack: Hashable, Sendable, Identifiable {
     public var channelLayout: String?
 
     public init(
-        id: Int, title: String? = nil, codec: String? = nil, language: String? = nil,
+        id: Int, trackNumber: Int? = nil, title: String? = nil, codec: String? = nil, language: String? = nil,
         channels: Int? = nil, channelLayout: String? = nil
     ) {
         self.id = id
+        self.trackNumber = trackNumber
         self.title = title
         self.codec = codec
         self.language = language
@@ -46,7 +49,7 @@ public struct AudioTrack: Hashable, Sendable, Identifiable {
     }
 }
 
-public struct MediaDetails: Hashable, Sendable {
+public struct MediaDetails: Hashable, Codable, Sendable {
     public var container: String?
     public var segmentTitle: String?
     public var duration: TimeInterval?
@@ -84,17 +87,20 @@ public struct MKVFile: Identifiable, Hashable, Sendable {
     public var fileSize: Int64
     public var created: Date?
     public var modified: Date?
+    /// True when an NFO with the same name sits beside the file, as tinyMediaManager writes for a movie or episode.
+    public var hasNFO: Bool
     public var media: MediaState
 
     public init(
         url: URL, relativePath: String, fileSize: Int64,
-        created: Date? = nil, modified: Date? = nil, media: MediaState = .pending
+        created: Date? = nil, modified: Date? = nil, hasNFO: Bool = false, media: MediaState = .pending
     ) {
         self.url = url
         self.relativePath = relativePath
         self.fileSize = fileSize
         self.created = created
         self.modified = modified
+        self.hasNFO = hasNFO
         self.media = media
     }
 

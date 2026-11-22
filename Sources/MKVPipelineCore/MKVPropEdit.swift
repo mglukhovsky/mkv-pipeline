@@ -27,11 +27,20 @@ public enum MKVPropEdit {
 
     /// Writes the segment title; an empty title removes it. Returns when `mkvpropedit` has finished.
     public static func setSegmentTitle(_ title: String, of file: URL, tool: URL) throws {
+        try edit(file, section: "info", property: "title", value: title, tool: tool)
+    }
+
+    /// Writes the name of the track with the given Matroska track number; an empty name removes it.
+    public static func setTrackName(_ name: String, ofTrackNumber trackNumber: Int, in file: URL, tool: URL) throws {
+        try edit(file, section: "track:@\(trackNumber)", property: "name", value: name, tool: tool)
+    }
+
+    private static func edit(_ file: URL, section: String, property: String, value: String, tool: URL) throws {
         let process = Process()
         process.executableURL = tool
         // The charsets are spelled out because an app launched from Finder has no locale in its environment.
-        process.arguments = ["--command-line-charset", "UTF-8", "--output-charset", "UTF-8", file.path, "--edit", "info"]
-            + (title.isEmpty ? ["--delete", "title"] : ["--set", "title=\(title)"])
+        process.arguments = ["--command-line-charset", "UTF-8", "--output-charset", "UTF-8", file.path, "--edit", section]
+            + (value.isEmpty ? ["--delete", property] : ["--set", "\(property)=\(value)"])
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
